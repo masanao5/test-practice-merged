@@ -1,0 +1,141 @@
+import { useEffect, useState } from "react";
+import { AppData, DailyLog, UserInfo } from "../lib/types";
+import { api } from "../lib/api";
+import { periodCount } from "../lib/store";
+
+interface Props {
+  online: boolean;
+  user: UserInfo | null;
+  localDaily: Record<string, DailyLog>;
+  onBack: () => void;
+}
+
+type Period = "week" | "month";
+
+export function RankingView({ online, user, localDaily, onBack }: Props) {
+  const [tab, setTab] = useState<"class" | "personal">("class");
+  const [period, setPeriod] = useState<Period>("week");
+  const [rows, setRows] = useState<Array<{ klass: string; avg: number; people?: number }>>([]);
+  const [personal, setPersonal] = useState<Array<{ nickname: string; count: number }>>([]);
+  const [me, setMe] = useState<{ rank: number | null; count: number }>({ rank: null, count: 0 });
+  const [err, setErr] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setErr(null);
+    api
+      .ranking(period)
+      .then((r) => {
+        if (cancelled) return;
+        setRows(r.classRanking ?? []);
+        setPersonal(r.personal ?? []);
+        setMe(r.me ?? { rank: null, count: 0 });
+      })
+      .catch((e: Error) => {
+        if (!cancelled) setErr(e.message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [period]);
+
+  // サーバが空でも、この端末の学習量は表示する
+  const local = periodCount({ daily: localDaily } as AppData, period === "month" ? 30 : 7);
+
+  return (
+    <div className="page page-narrow">
+      <button className="page-back" onClick={onBack}>
+        <span aria-hidden>←</span> ホームへ
+      </button>
+      <div className="kicker">ランキング</div>
+      <h1>学習量ランキング</h1>
+      <p className="lede">
+        初回で正解した数で競います（再出題・自作テスト・1.2秒未満の解答は含めません）。成績や評価には使いません。
+      </p>
+
+      {/* 期間と種類は別のスイッチ。横に並べるときも、折り返すときも間を空ける */}
+      <div className="seg-row">
+        <div className="seg" role="group" aria-label="期間">
+          <button aria-pressed={period === "week"} onClick={() => setPeriod("week")}>週間</button>
+          <button aria-pressed={period === "month"} onClick={() => setPeriod("month")}>月間</button>
+        </div>
+        <div className="seg" role="group" aria-label="ランキングの種類">
+          <button aria-pressed={tab === "class"} onClick={() => setTab("class")}>クラス対抗</button>
+          <button aria-pressed={tab === "personal"} onClick={() => setTab("personal")}>個人</button>
+        </div>
+      </div>
+
+      {!online && <div className="notice" style={{ marginTop: 16 }}>オフラインのため、いまはこの端末の記録だけ表示しています。</div>}
+      {/* エラーは表の中の1文に寄せる。同じことを2か所で言わない（監査5回目・中） */}
+
+      <div className="panel" style={{ marginTop: 18 }}>
+        {loading && <p className="small muted">読み込み中…</p>}
+        {!loading && tab === "class" && (
+          rows.length > 0 ? (
+            <table className="wrong-table">
+              <thead>
+                <tr>
+                  <th style={{ width: 56 }}>順位</th>
+                  <th>クラス</th>
+                  <th style={{ width: 130 }}>1人あたり平均</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r, i) => (
+                  <tr key={r.klass}>
+                    <td className="num muted">{i + 1}</td>
+                    <td style={{ fontWeight: 600 }}>{r.klass}</td>
+                    <td className="num">
+                      {r.avg.toFixed(1)}問
+                      {r.people !== undefined && <span className="tiny muted">（{r.people}人）</span>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <p className="small muted">
+              {err ? "集計を読み込めませんでした。時間をおいて開いてください。" : "まだクラスの集計がありません（1時間ごとに更新）。"}
+            </p>
+          )
+        )}
+
+        {!loading && tab === "personal" && (
+          personal.length > 0 ? (
+            <table className="wrong-table">
+              <thead>
+                <tr>
+                  <th style={{ width: 56 }}>順位</th>
+                  <th>ニックネーム</th>
+                  <th style={{ width: 100 }}>初回正解</th>
+                </tr>
+              </thead>
+              <tbody>
+                {personal.map((p, i) => (
+                  <tr key={p.nickname}>
+                    <td className="num muted">{i + 1}</td>
+                    <td>{p.nickname}</td>
+                    <td className="num">{p.count}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <p className="small muted">参加者はまだいません。個人ランキングは設定で参加した人だけ表示されます。</p>
+          )
+        )}
+
+        <div style={{ marginTop: 16, paddingTop: 14, borderTop: "1px solid var(--rule)" }} className="small muted">
+          {user && (me.rank !== null ? `あなたの順位: ${me.rank}位 / ` : "")}この端末の直近{period === "month" ? "30" : "7"}日:{" "}
+          <b className="num">{local.count}問</b> / {local.days}日
+          {!user && "（ゲストはランキングの対象外です）"}
+        </div>
+      </div>
+    </div>
+  );
+}
